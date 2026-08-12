@@ -648,25 +648,20 @@
             return filas;
         }
 
-        async function sbUpsert(tabla, filas){
+        async function sbUpsert(tabla, filas, conflict){
             if(!filas.length) return;
-            const { error } = await supabaseClient.from(tabla).upsert(filas, { onConflict: 'id' });
+            const opts = conflict ? { onConflict: conflict } : undefined;
+            const { error } = await supabaseClient.from(tabla).upsert(filas, opts);
             if (error) console.error('Error upsert en ' + tabla + ':', error.message);
-        }
-
-        async function sbEliminar(tabla, id){
-            if(!id) return;
-            const { error } = await supabaseClient.from(tabla).delete().eq('id', id);
-            if (error) console.error('Error delete en ' + tabla + ':', error.message);
         }
 
         async function sbGuardarTodo(){
             await Promise.all([
-                sbUpsert('usuarios', filasConId(usuarios).map(u => ({ id: u._id, nombre: u.nombre, email: u.email, password: u.password, role: u.role || 'CAJERO' }))),
-                sbUpsert('productos', filasConId(productos).map(p => ({ id: p._id, nombre: p.nombre, precio: Number(p.precio||0), stock_minimo: Number(p.stockMinimo||0), codigo_barras: p.codigoBarras || '', vencimiento: p.vencimiento || '', stock: Number((inventario[p.nombre]||{}).stock||0) }))),
-                sbUpsert('ventas', filasConId(ventas).map(v => ({ id: v._id, data: v, fecha: v.fecha || null, vendedor: v.vendedor || null, medio: v.medio || null, ts: v.ts || null, cliente_nombre: v.clienteNombre || null, cliente_cedula: v.clienteCedula || null, cliente_celular: v.clienteCelular || null, cliente_direccion: v.clienteDireccion || null }))),
-                sbUpsert('historial', filasConId(historial).map(h => ({ id: h._id, tipo: h.tipo, texto: h.texto, fecha: h.fecha }))),
-                sbUpsert('caja', Object.keys(cajaData).map(f => { const d = cajaData[f]; if(!d._id) d._id = genId(); return { id: d._id, fecha: f, base: Number(d.base||0), egresos: d.egresos || [] }; }))
+                sbUpsert('usuarios', filasConId(usuarios).map(u => ({ id: u._id, nombre: u.nombre, email: u.email, password: u.password, role: u.role || 'CAJERO' })), 'id'),
+                sbUpsert('productos', filasConId(productos).map(p => ({ id: p._id, nombre: p.nombre, precio: Number(p.precio||0), stock_minimo: Number(p.stockMinimo||0), codigo_barras: p.codigoBarras || '', vencimiento: p.vencimiento || '', stock: Number((inventario[p.nombre]||{}).stock||0) })), 'id'),
+                sbUpsert('ventas', filasConId(ventas).map(v => ({ id: v._id, data: v, fecha: v.fecha || null, vendedor: v.vendedor || null, medio: v.medio || null, ts: v.ts || null, cliente_nombre: v.clienteNombre || null, cliente_cedula: v.clienteCedula || null, cliente_celular: v.clienteCelular || null, cliente_direccion: v.clienteDireccion || null })), 'id'),
+                sbUpsert('historial', filasConId(historial).map(h => ({ id: h._id, tipo: h.tipo, texto: h.texto, fecha: h.fecha })), 'id'),
+                sbUpsert('caja', Object.keys(cajaData).map(f => { const d = cajaData[f]; return { fecha: f, base: Number(d.base||0), egresos: d.egresos || [] }; }), 'fecha')
             ]);
         }
 
@@ -687,14 +682,30 @@
             const errores = [rUsr, rProd, rVent, rHist, rCaja].filter(r => r.error);
             if(errores.length) return notify('Error al cargar datos desde Supabase. Revisa la consola.', 'error');
 
-            usuarios = (rUsr.data||[]).map(u => ({ nombre: u.nombre, email: u.email, password: u.password, role: u.role }));
-            productos = (rProd.data||[]).map(p => ({ nombre: p.nombre, precio: Number(p.precio||0), stockMinimo: Number(p.stock_minimo||0), codigoBarras: p.codigo_barras || '', vencimiento: p.vencimiento || '' }));
+            usuarios = (rUsr.data||[]).map(u => ({ _id: u.id, nombre: u.nombre, email: u.email, password: u.password, role: u.role }));
+            productos = (rProd.data||[]).map(p => ({ _id: p.id, nombre: p.nombre, precio: Number(p.precio||0), stockMinimo: Number(p.stock_minimo||0), codigoBarras: p.codigo_barras || '', vencimiento: p.vencimiento || '' }));
             inventario = {};
             (rProd.data||[]).forEach(p => { inventario[p.nombre] = { stock: Number(p.stock||0) }; });
-            ventas = (rVent.data||[]).map(r => r.data || {}).filter(v => v && (v.producto || v.items));
-            historial = (rHist.data||[]).map(h => ({ tipo: h.tipo, texto: h.texto, fecha: h.fecha }));
+            ventas = (rVent.data||[]).map(r => {
+                let d = (r.data && typeof r.data === 'object' && (r.data.producto || r.data.items)) ? r.data : {};
+                if (!d || typeof d !== 'object' || (!d.producto && !d.items)) {
+                    d = {
+                        fecha: r.fecha || null,
+                        vendedor: r.vendedor || null,
+                        medio: r.medio || null,
+                        ts: r.ts || null,
+                        clienteNombre: r.cliente_nombre || null,
+                        clienteCedula: r.cliente_cedula || null,
+                        clienteCelular: r.cliente_celular || null,
+                        clienteDireccion: r.cliente_direccion || null
+                    };
+                }
+                if (d && !d._id) d._id = r.id;
+                return d;
+            }).filter(v => v && (v.producto || v.items));
+            historial = (rHist.data||[]).map(h => ({ _id: h.id, tipo: h.tipo, texto: h.texto, fecha: h.fecha }));
             cajaData = {};
-            (rCaja.data||[]).forEach(c => { cajaData[c.fecha] = { base: Number(c.base||0), egresos: c.egresos || [] }; });
+            (rCaja.data||[]).forEach(c => { cajaData[c.fecha] = { _id: c.id, base: Number(c.base||0), egresos: c.egresos || [] }; });
             dataCargada = true;
             notify('Datos cargados desde Supabase.', 'success');
         }
@@ -1240,7 +1251,7 @@
         function aplicarEdicion(){
             const i = editingVentaIndex; if(i === undefined) return;
             const ant={...ventas[i]}, nuevoProd = productoSeleccionado || '';
-            const nuevo={ producto: nuevoProd, cantidad:Number(cantidadEl.value), precio:(ant.producto===nuevoProd?ant.precio:priceOf(nuevoProd)), fecha:fechaEl.value, vendedor:VENDEDOR_ACTUAL_NOMBRE, medio:(medioPagoEl.value||'').trim(), ts: ant.ts || Date.now(), clienteNombre: clienteNombreEl.value.trim(), clienteCedula: clienteCedulaEl.value.trim(), clienteCelular: clienteCelularEl.value.trim(), clienteDireccion: clienteDireccionEl.value.trim() };
+            const nuevo={ _id: ant._id, producto: nuevoProd, cantidad:Number(cantidadEl.value), precio:(ant.producto===nuevoProd?ant.precio:priceOf(nuevoProd)), fecha:fechaEl.value, vendedor:VENDEDOR_ACTUAL_NOMBRE, medio:(medioPagoEl.value||'').trim(), ts: ant.ts || Date.now(), clienteNombre: clienteNombreEl.value.trim(), clienteCedula: clienteCedulaEl.value.trim(), clienteCelular: clienteCelularEl.value.trim(), clienteDireccion: clienteDireccionEl.value.trim() };
             if(!nuevo.producto || nuevo.cantidad <= 0 || !nuevo.fecha || !nuevo.medio) return notify('Datos inválidos.', 'error');
 
             if(ant.producto===nuevo.producto){
@@ -1509,6 +1520,7 @@
 
         btnLogout.onclick=()=>{ if(confirm('¿Cerrar sesión?')) { localStorage.removeItem('usuarioActivo'); window.location.href='index.html'; } };
         window.addEventListener('beforeunload',persistir);
+        window.addEventListener('pagehide', () => { if (supabaseClient && dataCargada) { try { sincronizarSupabase(); } catch (e) { console.error(e); } } });
 
         function safeRender(fn){
             try { fn(); }

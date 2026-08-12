@@ -48,6 +48,10 @@
       inventario, historial y caja) a tu proyecto de Supabase.
       Ejecuta antes el script <code>supabase/schema.sql</code> en el SQL Editor de Supabase.
     </p>
+    <p style="color:#065f46; background:#ecfdf5; border:1px solid #a7f3d0; padding:10px 14px; border-radius:10px;">
+      ✅ Esta herramienta <b>NUNCA borra datos</b> de Supabase: solo agrega o actualiza
+      registros y omite los que ya existen (sin duplicar).
+    </p>
     <p style="color:#991b1b; background:#fef2f2; border:1px solid #fecaca; padding:10px 14px; border-radius:10px;">
       ⚠️ IMPORTANTE: abre esta página desde <b>http://localhost/Fentty/migrar.html</b> (con
       XAMPP activo), <b>nunca con doble clic</b>. El localStorage solo es visible desde el mismo
@@ -149,16 +153,48 @@
         }));
       }
 
-      async function borrarTabla(tabla) {
-        const { error } = await client.from(tabla).delete().neq('id', '00000000-0000-0000-0000-000000000000');
-        if (error) throw new Error('Borrar ' + tabla + ': ' + error.message);
+      async function upsertarTabla(tabla, filas, conflict) {
+        if (!filas.length) return 0;
+        const { error } = await client.from(tabla).upsert(filas, { onConflict: conflict });
+        if (error) throw new Error('Guardar ' + tabla + ': ' + error.message);
+        return filas.length;
       }
 
-      async function insertarTabla(tabla, filas) {
+      async function insertarVentasUnicas(filas) {
         if (!filas.length) return 0;
-        const { error } = await client.from(tabla).insert(filas);
-        if (error) throw new Error('Insertar ' + tabla + ': ' + error.message);
-        return filas.length;
+        const { data } = await client.from('ventas').select('data');
+        const existentes = new Set();
+        (data || []).forEach(r => {
+          const d = r.data && typeof r.data === 'object' ? r.data : {};
+          if (d && d.ts) existentes.add('ts|' + d.ts);
+        });
+        const nuevas = filas.filter(x => {
+          const t = x.data && x.data.ts;
+          if (!t) return true;
+          if (existentes.has('ts|' + t)) return false;
+          existentes.add('ts|' + t);
+          return true;
+        });
+        if (!nuevas.length) return 0;
+        const { error } = await client.from('ventas').insert(nuevas);
+        if (error) throw new Error('Insertar ventas: ' + error.message);
+        return nuevas.length;
+      }
+
+      async function insertarHistorialUnico(filas) {
+        if (!filas.length) return 0;
+        const { data } = await client.from('historial').select('tipo, texto, fecha');
+        const existentes = new Set((data || []).map(h => (h.tipo || '') + '|' + (h.texto || '') + '|' + (h.fecha || '')));
+        const nuevas = filas.filter(x => {
+          const k = (x.tipo || '') + '|' + (x.texto || '') + '|' + (x.fecha || '');
+          if (existentes.has(k)) return false;
+          existentes.add(k);
+          return true;
+        });
+        if (!nuevas.length) return 0;
+        const { error } = await client.from('historial').insert(nuevas);
+        if (error) throw new Error('Insertar historial: ' + error.message);
+        return nuevas.length;
       }
 
       async function probar() {
@@ -168,13 +204,13 @@
           setEstado('Configura SUPABASE_URL y SUPABASE_ANON_KEY en supabase-config.js (o las variables de entorno de Netlify).', 'err');
           return;
         }
-        const { data, error } = await client.from('usuarios').select('count', { count: 'exact', head: true });
+        const { count, error } = await client.from('usuarios').select('*', { count: 'exact', head: true });
         if (error) {
           setEstado('Error de conexión: ' + error.message + '. Verifica que ejecutaste supabase/schema.sql.', 'err');
           logLine('Error: ' + error.message);
           return;
         }
-        setEstado('Conexión OK. La tabla usuarios tiene ' + (data || 0) + ' registros.', 'ok');
+        setEstado('Conexión OK. La tabla usuarios tiene ' + (count ?? 0) + ' registros.', 'ok');
         logLine('Conexión establecida con ' + window.SUPABASE_URL);
         btnMigrar.disabled = false;
       }
@@ -209,7 +245,8 @@
         }
 
         if (!confirm(
-          'Se van a REEMPLAZAR los datos actuales de Supabase con los de este navegador.\n\n' +
+          'Esta herramienta NO borra NADA de Supabase.\n\n' +
+          'Se AGREGARÁN/ACTUALIZARÁN los datos de este navegador sobre los existentes (sin crear duplicados):\n\n' +
           'Usuarios: ' + usuarios.length + '\n' +
           'Productos: ' + productos.length + '\n' +
           'Ventas: ' + ventas.length + '\n' +
@@ -225,20 +262,15 @@
         }
 
         try {
-          await borrarTabla('usuarios');
-          await borrarTabla('productos');
-          await borrarTabla('ventas');
-          await borrarTabla('historial');
-          await borrarTabla('caja');
+          const n1 = await upsertarTabla('usuarios', usuarios, 'email');
+          const n2 = await upsertarTabla('productos', productos, 'nombre');
+          const n3 = await insertarVentasUnicas(ventas);
+          const n4 = await insertarHistorialUnico(historial);
+          const n5 = await upsertarTabla('caja', caja, 'fecha');
 
-          const n1 = await insertarTabla('usuarios', usuarios);
-          const n2 = await insertarTabla('productos', productos);
-          const n3 = await insertarTabla('ventas', ventas);
-          const n4 = await insertarTabla('historial', historial);
-          const n5 = await insertarTabla('caja', caja);
-
-          logLine('Completado: ' + (n1 + n2 + n3 + n4 + n5) + ' registros insertados en total.');
-          setEstado('Migración completada correctamente.', 'ok');
+          logLine('Completado: ' + (n1 + n2 + n3 + n4 + n5) + ' registros agregados/actualizados en total.');
+          logLine('NOTA: los registros que ya existían se omitieron. No se borró nada.');
+          setEstado('Migración completada correctamente. No se borró ningún dato.', 'ok');
           logLine('Listo. Ya puedes cerrar sesión y entrar desde la página de login.');
         } catch (err) {
           logLine('ERROR: ' + err.message);

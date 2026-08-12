@@ -1,8 +1,9 @@
 -- ============================================================
 -- FENTTY MAKEUP POS - Esquema de Supabase
 -- Ejecuta este script en: Supabase Dashboard > SQL Editor > New query
--- RLS queda DESACTIVADO (según la configuración elegida): el acceso
--- se realiza con la "anon key", igual que antes con localStorage.
+-- RLS queda ACTIVADO con acceso mediante la "anon key" para LEER,
+-- INSERTAR y ACTUALIZAR. BORRAR está PROHIBIDO para la anon key
+-- (así es imposible que la app elimine datos por accidente).
 -- ============================================================
 
 create extension if not exists pgcrypto;
@@ -72,3 +73,54 @@ select 'Administrador',
        '240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9',
        'ADMIN'
 where not exists (select 1 from public.usuarios where email = 'admin@admin.com');
+
+-- ============================================================
+-- SEGURIDAD: RLS activo. La app (anon key) puede LEER/INSERTAR/
+-- ACTUALIZAR pero NUNCA BORRAR. (Repetible: no genera errores.)
+-- ============================================================
+
+alter table public.usuarios  enable row level security;
+alter table public.productos enable row level security;
+alter table public.ventas    enable row level security;
+alter table public.historial enable row level security;
+alter table public.caja      enable row level security;
+
+drop policy if exists "anon_select_usuarios"  on public.usuarios;
+drop policy if exists "anon_insert_usuarios"  on public.usuarios;
+drop policy if exists "anon_update_usuarios"  on public.usuarios;
+drop policy if exists "anon_select_productos" on public.productos;
+drop policy if exists "anon_insert_productos" on public.productos;
+drop policy if exists "anon_update_productos" on public.productos;
+drop policy if exists "anon_select_ventas"    on public.ventas;
+drop policy if exists "anon_insert_ventas"    on public.ventas;
+drop policy if exists "anon_update_ventas"    on public.ventas;
+drop policy if exists "anon_select_historial" on public.historial;
+drop policy if exists "anon_insert_historial" on public.historial;
+drop policy if exists "anon_update_historial" on public.historial;
+drop policy if exists "anon_select_caja"      on public.caja;
+drop policy if exists "anon_insert_caja"      on public.caja;
+drop policy if exists "anon_update_caja"      on public.caja;
+
+create policy "anon_select_usuarios"  on public.usuarios  for select to anon, authenticated using (true);
+create policy "anon_insert_usuarios"  on public.usuarios  for insert to anon, authenticated with check (true);
+create policy "anon_update_usuarios"  on public.usuarios  for update to anon, authenticated using (true) with check (true);
+
+create policy "anon_select_productos" on public.productos for select to anon, authenticated using (true);
+create policy "anon_insert_productos" on public.productos for insert to anon, authenticated with check (true);
+create policy "anon_update_productos" on public.productos for update to anon, authenticated using (true) with check (true);
+
+create policy "anon_select_ventas"    on public.ventas    for select to anon, authenticated using (true);
+create policy "anon_insert_ventas"    on public.ventas    for insert to anon, authenticated with check (true);
+create policy "anon_update_ventas"    on public.ventas    for update to anon, authenticated using (true) with check (true);
+
+create policy "anon_select_historial" on public.historial for select to anon, authenticated using (true);
+create policy "anon_insert_historial" on public.historial for insert to anon, authenticated with check (true);
+create policy "anon_update_historial" on public.historial for update to anon, authenticated using (true) with check (true);
+
+create policy "anon_select_caja"      on public.caja      for select to anon, authenticated using (true);
+create policy "anon_insert_caja"      on public.caja      for insert to anon, authenticated with check (true);
+create policy "anon_update_caja"      on public.caja      for update to anon, authenticated using (true) with check (true);
+
+-- NOTA: no existe política de DELETE -> la anon key no puede borrar nada.
+-- Para instalar sobre una base que ya tiene datos con duplicados,
+-- ejecuta tambien supabase/cleanup.sql.
