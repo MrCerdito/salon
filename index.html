@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Iniciar sesión - Maquillaje</title>
+  
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.1.1/crypto-js.min.js"></script>
+  <script src="supabase-config.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="supabase.js"></script>
+
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: 'Poppins', sans-serif;
+    }
+
+    body{
+      display:flex;
+      justify-content:center;
+      align-items:center;
+      min-height:100vh;
+      background:
+        linear-gradient(135deg, rgba(255,241,242,.85), rgba(253,242,248,.85)),
+        url("https://images.unsplash.com/photo-1522337360788-8b13fee7a344?q=80&w=2070&auto=format&fit=crop") center/cover no-repeat fixed;
+    }
+
+    .login-container {
+      background: white;
+      width: 380px;
+      padding: 2rem;
+      border-radius: 20px;
+      box-shadow: 0 10px 25px rgba(225, 29, 72, 0.1);
+      text-align: center;
+      position: relative;
+      border: 1px solid #ffe4e6;
+    }
+
+    .login-container h2 {
+      margin-bottom: 1.5rem;
+      font-weight: 600;
+      color: #881337;
+    }
+
+    .input-group {
+      position: relative;
+      margin: 8px 0;
+    }
+
+    input {
+      width: 100%;
+      padding: 12px; 
+      border: 1px solid #fbcfe8;
+      border-radius: 8px;
+      background: #fdf2f8;
+      font-size: 14px;
+      transition: 0.3s;
+      color: #1f2937;
+    }
+    
+    .input-group input#password {
+        padding-right: 40px;
+    }
+    
+    .input-group input#email {
+        padding-right: 12px; 
+    }
+
+    input:focus {
+      border-color: #f43f5e;
+      outline: none;
+      background: white;
+      box-shadow: 0 0 0 3px rgba(244, 63, 94, 0.1);
+    }
+
+    .toggle-password {
+      position: absolute;
+      right: 12px;
+      top: 50%;
+      transform: translateY(-50%);
+      cursor: pointer;
+      color: #9f1239;
+      font-size: 16px;
+      user-select: none;
+    }
+
+    .toggle-password:hover {
+      color: #e11d48;
+    }
+
+    button {
+      width: 100%;
+      padding: 12px;
+      margin-top: 10px;
+      border: none;
+      border-radius: 8px;
+      background: linear-gradient(45deg, #d946ef, #f43f5e);
+      color: white;
+      font-weight: 600;
+      font-size: 15px;
+      cursor: pointer;
+      transition: transform 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    button:hover {
+      transform: scale(1.03);
+      box-shadow: 0 4px 10px rgba(244, 63, 94, 0.2);
+    }
+
+    .divider {
+      margin: 20px 0;
+      color: #cbd5e1;
+      font-size: 13px;
+      position: relative;
+    }
+
+    .divider::before, .divider::after {
+      content: "";
+      position: absolute;
+      top: 50%;
+      width: 40%;
+      height: 1px;
+      background: #fbcfe8;
+    }
+
+    .divider::before {
+      left: 0;
+    }
+
+    .divider::after {
+      right: 0;
+    }
+
+    .register-section {
+      margin-top: 15px;
+      font-size: 14px;
+      color: #4b5563;
+    }
+
+    .register-section a {
+      color: #e11d48;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+    }
+
+    .register-section a:hover {
+      text-decoration: underline;
+    }
+
+    .message {
+      margin-top: 15px;
+      font-size: 13px;
+      color: #333;
+    }
+  </style>
+
+  <link rel="icon" type="image/png" sizes="32x32" href="fentty-01.png">
+</head>
+<body>
+  <div class="login-container">
+    <img src="fentty-01.png" alt="Fentty Makeup" style="width: 140px; margin-bottom: 15px; border-radius: 10px;">
+    <h2>Inicia sesión</h2>
+    
+    <div class="input-group" id="nombreGroup" style="display: none;">
+        <input type="text" id="nombre" placeholder="Nombre completo" />
+    </div>
+
+    <div class="input-group">
+        <input type="email" id="email" placeholder="Correo electrónico" />
+    </div>
+
+    <div class="input-group">
+      <input type="password" id="password" placeholder="Contraseña" />
+      <span class="toggle-password" onclick="togglePassword()">👁️</span>
+    </div>
+
+    <button onclick="login()">Iniciar sesión</button>
+
+    <div class="divider">O</div>
+
+    <div class="register-section">
+      ¿No tienes cuenta? <a onclick="toggleRegister()">Regístrate</a>
+    </div>
+
+    <div class="message" id="message"></div>
+  </div>
+
+  <script>
+    let users = [];
+
+    function mostrarMensaje(texto, color) {
+        const message = document.getElementById('message');
+        message.innerText = texto;
+        message.style.color = color;
+    }
+
+    async function cargarUsuarios() {
+        if (!supabaseClient) {
+            mostrarMensaje('Supabase no está configurado. Revisa supabase-config.js', 'red');
+            return;
+        }
+        const { data, error } = await supabaseClient.from('usuarios').select('*').order('created_at', { ascending: true });
+        if (error) {
+            mostrarMensaje('Error al cargar usuarios: ' + error.message, 'red');
+            return;
+        }
+        users = (data || []).map(u => ({ nombre: u.nombre, email: u.email, password: u.password, role: u.role }));
+    }
+
+    cargarUsuarios();
+
+    function toggleRegister() {
+      const container = document.querySelector('.login-container');
+      const title = container.querySelector('h2');
+      const button = container.querySelector('button');
+      const divider = document.querySelector('.divider');
+      const registerText = document.querySelector('.register-section');
+      const msg = document.getElementById('message');
+      const nombreGroup = document.getElementById('nombreGroup');
+
+      if (button.innerText === "Iniciar sesión") {
+        title.innerText = "Crea tu cuenta";
+        button.innerText = "Registrar";
+        divider.style.display = "none";
+        registerText.style.display = "none";
+        msg.innerText = "";
+        nombreGroup.style.display = "block"; 
+      } else {
+        title.innerText = "Inicia sesión";
+        button.innerText = "Iniciar sesión";
+        divider.style.display = "block";
+        registerText.style.display = "block";
+        msg.innerText = "";
+        nombreGroup.style.display = "none"; 
+      }
+    }
+
+    function togglePassword() {
+      const passwordInput = document.getElementById("password");
+      const toggleIcon = document.querySelector(".toggle-password");
+      if (passwordInput.type === "password") {
+        passwordInput.type = "text";
+        toggleIcon.textContent = "🙈";
+      } else {
+        passwordInput.type = "password";
+        toggleIcon.textContent = "👁️";
+      }
+    }
+
+    async function login() {
+      const nombre = document.getElementById("nombre").value.trim();
+      const email = document.getElementById("email").value.trim();
+      const password = document.getElementById("password").value.trim();
+      const message = document.getElementById("message");
+      const button = document.querySelector("button");
+
+      if (!supabaseClient) {
+        message.innerText = "Supabase no está configurado. Revisa supabase-config.js";
+        message.style.color = "red";
+        return;
+      }
+      await cargarUsuarios();
+
+      if (button.innerText === "Registrar") {
+        if (!nombre || !email || !password) {
+          message.innerText = "Completa todos los campos.";
+          message.style.color = "red";
+          return;
+        }
+
+        if (users.find(u => u.email === email)) {
+          message.innerText = "El correo ya está registrado.";
+          message.style.color = "red";
+          return;
+        }
+
+        const passwordHash = CryptoJS.SHA256(password).toString();
+        const nuevoRol = users.length === 0 ? 'ADMIN' : 'CAJERO';
+        const { error } = await supabaseClient.from('usuarios').insert({ nombre, email, password: passwordHash, role: nuevoRol });
+        if (error) {
+          message.innerText = "No se pudo registrar. Intenta de nuevo.";
+          message.style.color = "red";
+          return;
+        }
+
+        users.push({ nombre, email, password: passwordHash, role: nuevoRol });
+        message.innerText = "Usuario registrado con éxito.";
+        message.style.color = "green";
+        setTimeout(() => toggleRegister(), 1200);
+        
+      } else {
+        const inputHash = CryptoJS.SHA256(password).toString();
+        const user = users.find(u => u.email === email && u.password === inputHash);
+        
+        if (user) {
+          localStorage.setItem("usuarioActivo", JSON.stringify(user)); 
+          window.location.href = "crud.html";
+        } else {
+          message.innerText = "Credenciales incorrectas.";
+          message.style.color = "red";
+        }
+      }
+    }
+  </script>
+</body>
+</html>

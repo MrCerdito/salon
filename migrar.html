@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Migrar datos a Supabase - Fentty Makeup</title>
+  <link rel="icon" type="image/png" href="fentty-01.png">
+
+  <script src="supabase-config.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.1.1/crypto-js.min.js"></script>
+
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Poppins', sans-serif; }
+    body {
+      min-height: 100vh; display: flex; justify-content: center; align-items: center; padding: 24px;
+      background: linear-gradient(135deg, rgba(255,241,242,.85), rgba(253,242,248,.85));
+    }
+    .card {
+      background: #fff; width: 100%; max-width: 560px; padding: 32px; border-radius: 20px;
+      box-shadow: 0 10px 25px rgba(225, 29, 72, 0.1); border: 1px solid #ffe4e6;
+    }
+    .card h1 { font-size: 20px; color: #881337; margin-bottom: 6px; display: flex; align-items: center; gap: 10px; }
+    .card img { width: 40px; height: 40px; border-radius: 8px; }
+    p { font-size: 13px; color: #4b5563; margin-bottom: 16px; }
+    .status { font-size: 13px; padding: 12px 16px; border-radius: 10px; border: 1px solid #fbcfe8; background: #fdf2f8; margin-bottom: 16px; }
+    .status.ok { border-color: #a7f3d0; background: #ecfdf5; color: #065f46; }
+    .status.err { border-color: #fecaca; background: #fef2f2; color: #991b1b; }
+    pre.log {
+      background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px;
+      font-size: 12px; max-height: 260px; overflow: auto; margin-bottom: 16px; white-space: pre-wrap; word-break: break-word;
+    }
+    button {
+      border: none; border-radius: 10px; padding: 12px 18px; font-weight: 600; font-size: 14px; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    }
+    .btn-ghost { background: #fff; border: 1px solid #f43f5e; color: #f43f5e; }
+    .btn-primary { background: linear-gradient(45deg, #d946ef, #f43f5e); color: #fff; }
+    .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+    .row { display: flex; gap: 12px; margin-top: 16px; flex-wrap: wrap; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1><img src="fentty-01.png" alt="Fentty" /> Migrar datos a Supabase</h1>
+    <p>
+      Sube los datos que viven en <b>localStorage</b> de este navegador (usuarios, ventas,
+      inventario, historial y caja) a tu proyecto de Supabase.
+      Ejecuta antes el script <code>supabase/schema.sql</code> en el SQL Editor de Supabase.
+    </p>
+    <p style="color:#991b1b; background:#fef2f2; border:1px solid #fecaca; padding:10px 14px; border-radius:10px;">
+      ⚠️ IMPORTANTE: abre esta página desde <b>http://localhost/Fentty/migrar.html</b> (con
+      XAMPP activo), <b>nunca con doble clic</b>. El localStorage solo es visible desde el mismo
+      origen (localhost), no desde <code>file://</code> ni desde la URL de Netlify.
+    </p>
+
+    <div class="status" id="estado">Comprobando conexión con Supabase...</div>
+    <pre class="log" id="log">Sin datos aún.</pre>
+
+    <div class="row">
+      <button class="btn-primary" id="btnMigrar" disabled>Migrar datos a Supabase</button>
+      <button class="btn-ghost" id="btnProbar">Probar conexión</button>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const estadoEl = document.getElementById('estado');
+      const logEl = document.getElementById('log');
+      const btnMigrar = document.getElementById('btnMigrar');
+      const btnProbar = document.getElementById('btnProbar');
+
+      const configOk = window.SUPABASE_URL && window.SUPABASE_ANON_KEY &&
+        window.SUPABASE_URL.indexOf('TU-PROYECTO') === -1;
+      const client = configOk ? supabase.createClient(window.SUPABASE_URL, window.SUPABASE_ANON_KEY) : null;
+
+      const esArchivoLocal = location.protocol === 'file:';
+
+      function guardarOrigen() {
+        if (!esArchivoLocal) return true;
+        setEstado('Estás abriendo esta página como archivo (file://). El localStorage de esta página NO es el mismo que usa tu POS. Abre la página desde http://localhost/Fentty/migrar.html (con XAMPP activo).', 'err');
+        logLine('Bloqueado: no se puede migrar desde file://. Abre la página vía http://localhost.');
+        return false;
+      }
+
+      function logLine(txt) {
+        logEl.textContent += (logEl.textContent ? '\n' : '') + txt;
+      }
+
+      function setEstado(txt, tipo) {
+        estadoEl.className = 'status' + (tipo ? ' ' + tipo : '');
+        estadoEl.textContent = txt;
+      }
+
+      function leerLocalStorage() {
+        const keys = ['usuarios', 'ventas_maquillaje', 'historial_maquillaje', 'productos_maquillaje', 'inventario_maquillaje', 'caja_maquillaje'];
+        const res = {};
+        keys.forEach(k => {
+          const v = localStorage.getItem(k);
+          res[k] = v ? JSON.parse(v) : [];
+        });
+        return res;
+      }
+
+      function normalizarUsuarios(raw) {
+        return (Array.isArray(raw) ? raw : []).map(u => ({
+          nombre: u.nombre || '',
+          email: u.email,
+          password: (u.password && u.password.length === 64) ? u.password : CryptoJS.SHA256(u.password || '').toString(),
+          role: u.role || 'ADMIN'
+        })).filter(u => u.email);
+      }
+
+      function filasProductos(prods, inv) {
+        return (Array.isArray(prods) ? prods : []).map(p => ({
+          nombre: p.nombre,
+          precio: Number(p.precio || 0),
+          stock_minimo: Number(p.stockMinimo || 0),
+          codigo_barras: p.codigoBarras || '',
+          vencimiento: p.vencimiento || '',
+          stock: Number((inv && inv[p.nombre] && inv[p.nombre].stock) || 0)
+        }));
+      }
+
+      function filasVentas(v) {
+        return (Array.isArray(v) ? v : []).filter(x => x && (x.producto || x.items)).map(x => ({
+          data: x,
+          fecha: x.fecha || null,
+          vendedor: x.vendedor || null,
+          medio: x.medio || null,
+          ts: x.ts || null,
+          cliente_nombre: x.clienteNombre || null,
+          cliente_cedula: x.clienteCedula || null,
+          cliente_celular: x.clienteCelular || null,
+          cliente_direccion: x.clienteDireccion || null
+        }));
+      }
+
+      function filasHistorial(h) {
+        return (Array.isArray(h) ? h : []).map(x => ({ tipo: x.tipo, texto: x.texto, fecha: x.fecha }));
+      }
+
+      function filasCaja(c) {
+        const obj = c && typeof c === 'object' && !Array.isArray(c) ? c : {};
+        return Object.keys(obj).map(f => ({
+          fecha: f,
+          base: Number(obj[f].base || 0),
+          egresos: obj[f].egresos || []
+        }));
+      }
+
+      async function borrarTabla(tabla) {
+        const { error } = await client.from(tabla).delete().neq('id', '00000000-0000-0000-0000-000000000000');
+        if (error) throw new Error('Borrar ' + tabla + ': ' + error.message);
+      }
+
+      async function insertarTabla(tabla, filas) {
+        if (!filas.length) return 0;
+        const { error } = await client.from(tabla).insert(filas);
+        if (error) throw new Error('Insertar ' + tabla + ': ' + error.message);
+        return filas.length;
+      }
+
+      async function probar() {
+        logEl.textContent = '';
+        if (esArchivoLocal) { guardarOrigen(); return; }
+        if (!client) {
+          setEstado('Configura SUPABASE_URL y SUPABASE_ANON_KEY en supabase-config.js (o las variables de entorno de Netlify).', 'err');
+          return;
+        }
+        const { data, error } = await client.from('usuarios').select('count', { count: 'exact', head: true });
+        if (error) {
+          setEstado('Error de conexión: ' + error.message + '. Verifica que ejecutaste supabase/schema.sql.', 'err');
+          logLine('Error: ' + error.message);
+          return;
+        }
+        setEstado('Conexión OK. La tabla usuarios tiene ' + (data || 0) + ' registros.', 'ok');
+        logLine('Conexión establecida con ' + window.SUPABASE_URL);
+        btnMigrar.disabled = false;
+      }
+
+      async function migrar() {
+        btnMigrar.disabled = true;
+        btnProbar.disabled = true;
+        logEl.textContent = '';
+        if (!guardarOrigen()) { btnMigrar.disabled = false; btnProbar.disabled = false; return; }
+        logLine('Leyendo datos de localStorage...');
+
+        const raw = leerLocalStorage();
+        const usuarios = normalizarUsuarios(raw.usuarios);
+        const productos = filasProductos(raw.productos_maquillaje, raw.inventario_maquillaje);
+        const ventas = filasVentas(raw.ventas_maquillaje);
+        const historial = filasHistorial(raw.historial_maquillaje);
+        const caja = filasCaja(raw.caja_maquillaje);
+
+        logLine('Usuarios: ' + usuarios.length);
+        logLine('Productos: ' + productos.length);
+        logLine('Ventas: ' + ventas.length);
+        logLine('Historial: ' + historial.length);
+        logLine('Caja (días): ' + caja.length);
+
+        const total = usuarios.length + productos.length + ventas.length + historial.length + caja.length;
+        if (total === 0) {
+          logLine('No hay datos en el localStorage de este navegador/origen. NO se borró nada en Supabase.');
+          setEstado('No hay datos para migrar desde este origen. Revisa el log.', 'err');
+          btnMigrar.disabled = false;
+          btnProbar.disabled = false;
+          return;
+        }
+
+        if (!confirm(
+          'Se van a REEMPLAZAR los datos actuales de Supabase con los de este navegador.\n\n' +
+          'Usuarios: ' + usuarios.length + '\n' +
+          'Productos: ' + productos.length + '\n' +
+          'Ventas: ' + ventas.length + '\n' +
+          'Historial: ' + historial.length + '\n' +
+          'Caja (días): ' + caja.length + '\n\n' +
+          '¿Continuar?'
+        )) {
+          logLine('Migración cancelada por el usuario.');
+          setEstado('Migración cancelada.', 'err');
+          btnMigrar.disabled = false;
+          btnProbar.disabled = false;
+          return;
+        }
+
+        try {
+          await borrarTabla('usuarios');
+          await borrarTabla('productos');
+          await borrarTabla('ventas');
+          await borrarTabla('historial');
+          await borrarTabla('caja');
+
+          const n1 = await insertarTabla('usuarios', usuarios);
+          const n2 = await insertarTabla('productos', productos);
+          const n3 = await insertarTabla('ventas', ventas);
+          const n4 = await insertarTabla('historial', historial);
+          const n5 = await insertarTabla('caja', caja);
+
+          logLine('Completado: ' + (n1 + n2 + n3 + n4 + n5) + ' registros insertados en total.');
+          setEstado('Migración completada correctamente.', 'ok');
+          logLine('Listo. Ya puedes cerrar sesión y entrar desde la página de login.');
+        } catch (err) {
+          logLine('ERROR: ' + err.message);
+          setEstado('Hubo un error durante la migración. Revisa el log.', 'err');
+        } finally {
+          btnMigrar.disabled = false;
+          btnProbar.disabled = false;
+        }
+      }
+
+      btnProbar.onclick = probar;
+      btnMigrar.onclick = migrar;
+      probar();
+    })();
+  </script>
+</body>
+</html>

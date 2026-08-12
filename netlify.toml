@@ -1,0 +1,11 @@
+# Configuración de Netlify para Fentty Makeup POS
+
+[build]
+  command = "node netlify-build.js"
+  publish = "."
+
+# Variables de entorno que debes definir en Netlify:
+#   Site settings > Environment variables
+#   SUPABASE_URL        (URL de tu proyecto, ej: https://xxxx.supabase.co)
+#   SUPABASE_ANON_KEY   (anon key de tu proyecto)
+# Se inyectan en supabase-config.js durante el build (netlify-build.js).
